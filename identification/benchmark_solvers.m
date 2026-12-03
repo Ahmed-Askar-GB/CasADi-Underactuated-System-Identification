@@ -93,7 +93,9 @@ function results = benchmark_solvers(W_D, tau_vec, filter_data, r_smooth)
                 
         for row = 1:2
             for col = 1:9
-                Oaf(:, col, row) = filter(B1, A1, Oa_cell{row}{col});
+                oa_col = Oa_cell{row}{col};
+                oa_col = oa_col - oa_col(1); % Subtract initial momentum p(t_w) -> zero startup spike
+                Oaf(:, col, row) = filter(B1, A1, oa_col);
                 Obf(:, col, row) = filter(B2, A2, Ob_cell{row}{col});
             end
         end

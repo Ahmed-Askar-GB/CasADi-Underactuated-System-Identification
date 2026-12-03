@@ -110,17 +110,17 @@ function [diff_data, filter_data] = load_furuta_data(data_file)
     diff_data.T = T;
     diff_data.fs = fs;
     
-    % Also save full filtered signals for the Aguilar method
+    % Also save trimmed filtered signals (19,800 samples) matching diff_data for Aguilar UMF-LS / FBC-LS
     filter_data = struct();
-    filter_data.t = t;
-    filter_data.qf1 = qf1;
-    filter_data.qf2 = qf2;
-    filter_data.dq1 = dq1;
-    filter_data.dq2 = dq2;
-    filter_data.u1 = u1;
-    filter_data.u2 = u2;
+    filter_data.t = t(valid);
+    filter_data.qf1 = qf1(valid);
+    filter_data.qf2 = qf2(valid);
+    filter_data.dq1 = dq1(valid);
+    filter_data.dq2 = dq2(valid);
+    filter_data.u1 = uf1(valid);
+    filter_data.u2 = u2(valid);
     filter_data.T = T;
-    filter_data.l = l;
+    filter_data.l = length(valid);
 end
 
 function y = zero_phase_filter(b, a, x)

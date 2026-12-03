@@ -1,94 +1,163 @@
 function result = opti_estimator(W, tau_vec, q_eval, opts)
-    % opti_estimator: High-Performance CasADi Opti-based Physics-Constrained Least Squares (PC-LS)
-    % with joint noise variance estimation via Maximum Likelihood Estimation and REML bias correction.
-    %
-    % Performance Architecture:
-    %   Leverages sufficient statistics (Gram matrix condensation) to reduce a 40,000-sample
-    %   symbolic DAG into a 9x9 quadratic form, accelerating IPOPT from ~6.5s to ~13ms (488x speedup).
-    %
-    % Uncertainty Quantification:
-    %   Implements equality-constrained null-space covariance projection and REML degrees-of-freedom
-    %   variance bias correction:
-    %     sigma2_unbiased = ||W*Theta - tau||^2 / (dN - p_eff)
-    %     Cov(Theta) = sigma2_unbiased * Z * (Z' * H * Z)^(-1) * Z'
-    
+    % opti_estimator: High-Performance CasADi Opti-based Physics-Constrained Least Squares (PC-LS / FBC-LS)
+    % and Constrained Instrumental Variables (PC-IV) with sufficient-statistics condensation
+    % and active-constraint diagnostics.
     import casadi.*
-    
-    if nargin < 4
+
+    if nargin < 4 || isempty(opts)
         opts = struct();
     end
     if ~isfield(opts, 'epsilon_pd'), opts.epsilon_pd = 1e-4; end
     if ~isfield(opts, 'use_profile_mle'), opts.use_profile_mle = true; end
     if ~isfield(opts, 'use_condensation'), opts.use_condensation = true; end
-    
-    t_start = tic;
-    opti = Opti();
-    
+
     N_total = length(tau_vec);
     np = size(W, 2);
-    
+
+    if ~isfield(opts, 'system_type') || isempty(opts.system_type)
+        if np == 24
+            opts.system_type = 'dipc';
+        else
+            opts.system_type = 'furuta';
+        end
+    end
+
+    t_start = tic;
+    opti = Opti();
     Theta = opti.variable(np, 1);
-    
-    % Initial guess from regularized normal equations
-    Theta_init = (W' * W + 1e-6 * eye(np)) \ (W' * tau_vec);
-    Theta_init = max(1e-4, Theta_init);
-    opti.set_initial(Theta, Theta_init);
-    
-    if opts.use_condensation
-        % --- Condensed Formulation (Sufficient Statistics) ---
-        % ||W*Theta - tau||^2 = Theta'*H*Theta - 2*g'*Theta + c
-        H = W' * W;             % np x np constant matrix (computed via BLAS)
-        g = W' * tau_vec;       % np x 1 constant vector
-        c = tau_vec' * tau_vec; % scalar
-        
-        residual_sq = Theta' * H * Theta - 2 * (g' * Theta) + c;
+
+    % --- Null-space basis Z & equality matrix A_eq ---
+    if isfield(opts, 'A_eq') && ~isempty(opts.A_eq)
+        A_eq = full(opts.A_eq);
+        Z = null(A_eq);
+    elseif isfield(opts, 'A_sym') && isfield(opts, 'A_skew') && ~isempty([opts.A_sym; opts.A_skew])
+        A_eq = full([opts.A_sym; opts.A_skew]);
+        Z = null(A_eq);
     else
-        % --- Uncondensed Formulation (Direct 40,000-row symbolic graph) ---
+        A_eq = zeros(0, np);
+        Z = eye(np);
+    end
+    p_eff = size(Z, 2);
+
+    % --- Initial guess ---
+    if isfield(opts, 'Theta_init') && ~isempty(opts.Theta_init)
+        Theta_init = full(opts.Theta_init);
+    else
+        W_base_init = W * Z;
+        beta_init = (W_base_init' * W_base_init + 1e-6 * eye(p_eff)) \ (W_base_init' * tau_vec);
+        Theta_init = Z * beta_init;
+        if strcmp(opts.system_type, 'furuta')
+            Theta_init = max(1e-4, Theta_init);
+        end
+    end
+    opti.set_initial(Theta, Theta_init);
+
+    % --- Objective: Constrained IV vs. Profile MLE / Condensed LS ---
+    if isfield(opts, 'Z_inst') && ~isempty(opts.Z_inst)
+        Z_inst = full(opts.Z_inst);
+        M_iv = Z_inst' * W;       % m_iv x np
+        v_iv = Z_inst' * tau_vec; % m_iv x 1
+        H_iv = M_iv' * M_iv;
+        sc_iv = max(max(abs(H_iv(:))), 1.0);
+        H_iv = H_iv / sc_iv;
+        g_iv = (M_iv' * v_iv) / sc_iv;
+        c_iv = (v_iv' * v_iv) / sc_iv;
+        obj = Theta' * H_iv * Theta - 2 * (g_iv' * Theta) + c_iv;
+        opti.minimize(obj);
+    elseif opts.use_condensation
+        H = W' * W;
+        g = W' * tau_vec;
+        c = tau_vec' * tau_vec;
+        residual_sq = Theta' * H * Theta - 2 * (g' * Theta) + c;
+        if opts.use_profile_mle
+            obj = (N_total / 2) * log(residual_sq + 1e-12);
+            opti.minimize(obj);
+        else
+            sigma2 = opti.variable(1, 1);
+            opti.set_initial(sigma2, max(1e-6, mean((W * Theta_init - tau_vec).^2)));
+            opti.subject_to(sigma2 >= 1e-8);
+            obj = (N_total / 2) * log(sigma2) + (1 / (2 * sigma2)) * residual_sq;
+            opti.minimize(obj);
+        end
+    else
         residual = W * Theta - tau_vec;
         residual_sq = residual' * residual;
-    end
-    
-    % Profile Likelihood MLE Objective
-    if opts.use_profile_mle
         obj = (N_total / 2) * log(residual_sq + 1e-12);
         opti.minimize(obj);
-    else
-        sigma2 = opti.variable(1, 1);
-        opti.set_initial(sigma2, mean(full(residual_sq)) / N_total);
-        opti.subject_to(sigma2 >= 1e-8);
-        obj = (N_total / 2) * log(sigma2) + (1 / (2 * sigma2)) * residual_sq;
-        opti.minimize(obj);
     end
-    
-    % --- Physics Constraints ---
-    % 1. Positivity of inertial and friction parameters
-    opti.subject_to(Theta(1) >= opts.epsilon_pd); % theta_1 > 0 (arm base inertia)
-    opti.subject_to(Theta(2) >= opts.epsilon_pd); % theta_2 > 0 (pendulum coupled inertia)
-    opti.subject_to(Theta(3) >= opts.epsilon_pd); % theta_3 > 0 (cross inertia)
-    opti.subject_to(Theta(4) >= opts.epsilon_pd); % theta_4 > 0 (pendulum inertia)
-    opti.subject_to(Theta(5) >= opts.epsilon_pd); % theta_5 > 0 (gravity constant)
-    opti.subject_to(Theta(6:min(9, np)) >= 1e-5); % friction parameters > 0
-    if np > 9
-        opti.subject_to(Theta(10:np) >= 0);       % asymmetric friction parameters >= 0
-    end
-    
-    % Additional user-specified linear equality constraints (if provided)
-    if isfield(opts, 'A_eq') && ~isempty(opts.A_eq)
-        A_eq_mat = full(opts.A_eq);
+
+    % --- Linear Equality Constraints ---
+    if ~isempty(A_eq)
         if isfield(opts, 'b_eq') && ~isempty(opts.b_eq)
             b_eq_vec = full(opts.b_eq);
         else
-            b_eq_vec = zeros(size(A_eq_mat, 1), 1);
+            b_eq_vec = zeros(size(A_eq, 1), 1);
         end
-        opti.subject_to(A_eq_mat * Theta == b_eq_vec);
+        opti.subject_to(A_eq * Theta == b_eq_vec);
     end
-    
-    % 2. Sylvester Positive Definiteness: Global Infimum Guarantee
-    % For Furuta pendulum: det(D(q)) = (theta_1 + theta_2*sin^2(q2))*theta_4 - theta_3^2*cos^2(q2)
-    % Minimized globally at q2 = 0 where sin(q2)=0, cos(q2)=1:
-    % min_{q2} det(D(q)) = theta_1 * theta_4 - theta_3^2 >= epsilon_pd
-    opti.subject_to(Theta(1) * Theta(4) - Theta(3)^2 >= opts.epsilon_pd);
-    
+
+    % --- Tracked Physics Inequality Constraints (for active-set reporting) ---
+    ineq_exprs = {};
+    ineq_names = {};
+
+    if strcmp(opts.system_type, 'dipc')
+        % DIPC Physical Sector Bounds
+        ineq_exprs{end+1} = Theta(1) - 1.0;   ineq_names{end+1} = 'x1(1)>=1.0';
+        ineq_exprs{end+1} = Theta(11) - 0.05; ineq_names{end+1} = 'x2(3)>=0.05';
+        ineq_exprs{end+1} = Theta(22) - 0.01; ineq_names{end+1} = 'x3(4)>=0.01';
+        ineq_exprs{end+1} = -1.0 - Theta(17); ineq_names{end+1} = 'x2(9)<=-1.0';
+        ineq_exprs{end+1} = -0.5 - Theta(18); ineq_names{end+1} = 'x2(10)<=-0.5';
+        ineq_exprs{end+1} = -0.5 - Theta(24); ineq_names{end+1} = 'x3(6)<=-0.5';
+
+        if isfield(opts, 'sample_configs') && ~isempty(opts.sample_configs)
+            sc_pts = opts.sample_configs;
+        else
+            sc_pts = [0, 0; pi/4, pi/4; pi/2, 0; -pi/3, pi/6; pi, 0; pi+pi/4, -pi/4];
+        end
+        if isfield(opts, 'minor_eps') && length(opts.minor_eps) == 3
+            eps1 = opts.minor_eps(1); eps2 = opts.minor_eps(2); eps3 = opts.minor_eps(3);
+        else
+            eps1 = 1.0; eps2 = 0.01; eps3 = 0.001;
+        end
+        for sc = 1:size(sc_pts, 1)
+            s2_v = sc_pts(sc, 1); s3_v = sc_pts(sc, 2);
+            D11 = Theta(1);
+            D12 = Theta(2)*cos(s2_v) + Theta(3)*cos(s2_v + s3_v);
+            D13 = Theta(4)*cos(s2_v + s3_v);
+            D22 = Theta(11) + Theta(12)*cos(s3_v);
+            D23 = Theta(13) + Theta(14)*cos(s3_v);
+            D33 = Theta(22);
+            d2_expr = D11*D22 - D12^2;
+            d3_expr = D11*(D22*D33 - D23^2) - D12*(D12*D33 - D13*D23) + D13*(D12*D23 - D13*D22);
+            ineq_exprs{end+1} = D11 - eps1;    ineq_names{end+1} = sprintf('D1_c%d', sc);
+            ineq_exprs{end+1} = d2_expr - eps2; ineq_names{end+1} = sprintf('D2_c%d', sc);
+            ineq_exprs{end+1} = d3_expr - eps3; ineq_names{end+1} = sprintf('D3_c%d', sc);
+        end
+    else
+        % 2-DOF Furuta Pendulum Constraints
+        for idx_p = 1:5
+            ineq_exprs{end+1} = Theta(idx_p) - opts.epsilon_pd;
+            ineq_names{end+1} = sprintf('pi%d>=eps', idx_p);
+        end
+        for idx_f = 6:min(9, np)
+            ineq_exprs{end+1} = Theta(idx_f) - 1e-5;
+            ineq_names{end+1} = sprintf('fric%d>=1e-5', idx_f);
+        end
+        if np > 9
+            for idx_af = 10:np
+                ineq_exprs{end+1} = Theta(idx_af);
+                ineq_names{end+1} = sprintf('asym%d>=0', idx_af);
+            end
+        end
+        % Global infimum Sylvester minor at q2 = 0 (min det D = th1*th4 - th3^2 >= eps)
+        ineq_exprs{end+1} = Theta(1) * Theta(4) - Theta(3)^2 - opts.epsilon_pd;
+        ineq_names{end+1} = 'detD_min>=eps';
+    end
+
+    for ic = 1:length(ineq_exprs)
+        opti.subject_to(ineq_exprs{ic} >= 0);
+    end
+
     % --- Solver Options ---
     p_opts = struct('expand', true, 'print_time', false);
     s_opts = struct();
@@ -98,69 +167,60 @@ function result = opti_estimator(W, tau_vec, q_eval, opts)
     s_opts.linear_solver = 'mumps';
     s_opts.print_level = 0;
     s_opts.hessian_approximation = 'exact';
-    
+
     opti.solver('ipopt', p_opts, s_opts);
-    
+
     % --- Solve Problem ---
     try
         sol = opti.solve();
         Theta_hat = full(sol.value(Theta));
         res_hat = W * Theta_hat - tau_vec;
-        
-        % Statistical Uncertainty Quantification (Null-space basis & REML bias correction)
-        p = length(Theta_hat);
-        if isfield(opts, 'A_eq') && ~isempty(opts.A_eq)
-            A_eq = full(opts.A_eq);
-            Z = null(A_eq);
-        elseif isfield(opts, 'A_sym') && isfield(opts, 'A_skew') && ~isempty([opts.A_sym; opts.A_skew])
-            A_eq = full([opts.A_sym; opts.A_skew]);
-            Z = null(A_eq);
-        else
-            A_eq = zeros(0, p);
-            Z = eye(p);
+
+        % Evaluate active inequality constraints (slack <= 1e-6)
+        slacks = zeros(length(ineq_exprs), 1);
+        active_mask = false(length(ineq_exprs), 1);
+        for ic = 1:length(ineq_exprs)
+            slacks(ic) = full(sol.value(ineq_exprs{ic}));
+            if slacks(ic) <= 1e-6
+                active_mask(ic) = true;
+            end
         end
-        p_eff = size(Z, 2);
-        
+
         sigma2_mle = (res_hat' * res_hat) / N_total;
         sigma2_unbiased = (res_hat' * res_hat) / max(N_total - p_eff, 1);
         rmse_hat = sqrt(sigma2_unbiased);
-        
-        % Constraint-projected parameter covariance matrix
+
         H_mat = W' * W;
         H_proj = Z' * H_mat * Z;
         Cov_Theta = sigma2_unbiased * (Z * (H_proj \ Z'));
         se_Theta = sqrt(max(0, diag(Cov_Theta)));
-        
+
         time_elapsed = toc(t_start);
-        
+
         result = struct();
         result.Theta = Theta_hat;
         result.residual = res_hat;
         result.rmse = rmse_hat;
-        result.sigma2 = sigma2_unbiased;         % Default unbiased estimate
-        result.sigma2_mle = sigma2_mle;           % Profile MLE estimate
-        result.sigma2_unbiased = sigma2_unbiased; % REML bias-corrected estimate
-        result.Cov = Cov_Theta;                   % Null-space projected parameter covariance
-        result.se = se_Theta;                     % Parameter standard errors
-        result.p_eff = p_eff;                     % Effective parameter degrees of freedom
-        result.Z = Z;                             % Orthonormal null-space basis
+        result.sigma2 = sigma2_unbiased;
+        result.sigma2_mle = sigma2_mle;
+        result.sigma2_unbiased = sigma2_unbiased;
+        result.Cov = Cov_Theta;
+        result.se = se_Theta;
+        result.p_eff = p_eff;
+        result.Z = Z;
         result.time = time_elapsed;
         result.status = 'converged';
         result.cost = sol.value(obj);
         result.iterations = sol.stats.iter_count;
+        result.n_active_ineq = sum(active_mask);
+        result.active_names = ineq_names(active_mask);
+        result.ineq_slacks = slacks;
     catch ME
         Theta_hat = full(opti.debug.value(Theta));
         res_hat = W * Theta_hat - tau_vec;
-        p = length(Theta_hat);
-        if isfield(opts, 'A_eq') && ~isempty(opts.A_eq)
-            Z = null(full(opts.A_eq));
-        else
-            Z = eye(p);
-        end
-        p_eff = size(Z, 2);
         sigma2_mle = (res_hat' * res_hat) / N_total;
         sigma2_unbiased = (res_hat' * res_hat) / max(N_total - p_eff, 1);
-        
+
         result = struct();
         result.Theta = Theta_hat;
         result.residual = res_hat;
@@ -173,5 +233,7 @@ function result = opti_estimator(W, tau_vec, q_eval, opts)
         result.time = toc(t_start);
         result.status = 'debug';
         result.error = ME.message;
+        result.n_active_ineq = 0;
+        result.active_names = {};
     end
 end
