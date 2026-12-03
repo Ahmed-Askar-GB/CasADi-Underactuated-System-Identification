@@ -68,7 +68,7 @@ CasADi Underactuated System Identification/
 │   └── simulate_furuta.m               # 2-DOF RIFP multi-step forward dynamic RK4 simulator
 │
 ├── data/                               # Experimental and simulation datasets
-│   ├── furutadataexp.mat               # 2-DOF RIFP experimental dataset (20,000 samples @ 1 kHz)
+│   ├── furutadataexp.mat               # (Not redistributed — download from original source; 20,000 samples @ 1 kHz)
 │   ├── Sim1.mat                        # 3-DOF DIPC simulation dataset under multi-frequency excitation
 │   ├── Sim2.mat                        # Supplementary DIPC validation trajectory
 │   ├── load_furuta_data.m              # Zero-phase FIR Nuttall filtering & central differencing
@@ -141,7 +141,7 @@ This master script automatically:
    - Solves Direct OLS (U-LS), Filtered LS (UMF-LS), and the proposed Physics-Constrained estimator (PC-LS).
    - Simulates forward dynamics (RK4) and exports `table4_dipc_comparison.tex`, `fig_dipc_nullspace`, and `fig_dipc_tracking`.
 2. Runs **Benchmark 2 (2-DOF RIFP Experimental Hardware)**:
-   - Ingests `data/furutadataexp.mat` ($N = 20,000$ samples @ $1\text{ kHz}$).
+   - Ingests `data/furutadataexp.mat` ($N = 20,000$ samples @ $1\text{ kHz}$; **note:** not redistributed in this repository — download from the original source and place in `data/furutadataexp.mat`, see [Data Availability & Attribution](#-data-availability--attribution)).
    - Computes zero-phase Nuttall FIR filtering and central difference derivatives.
    - Solves Decoupled LS (D-LS), Direct Unconstrained LS (U-LS), Direct PC-CasADi, Aguilar Filtered LS Baseline (UMF-LS), and Filter-Based Constrained LS (FBC-LS).
    - Solves asymmetric nonlinear friction identification.
@@ -358,6 +358,17 @@ Here, $S_{\text{pos}}$ selects strictly positive physical parameters (such as ca
 The estimated residual variance $\hat{\sigma}^2$ directly parameterizes state estimators and Kalman filters:
 - **Dynamic Process Disturbance Covariance:** In robotics state observers (EKF, UKF, MHE), generalized torque disturbances are parameterized by $Q_\tau = \hat{\sigma}^2 I_{d \times d}$ (or torque measurement noise covariance $R_\tau = \hat{\sigma}^2 I_{d \times d}$ when direct force/torque sensing is present).
 - **Parameter Estimation Covariance:** Calibrated parameter uncertainty ellipsoids are obtained directly from the inverted Hessian at the constrained optimum: $\text{Cov}(\hat{\boldsymbol{\Theta}}) \approx ( \nabla^2 J(\hat{\boldsymbol{\Theta}}) )^{-1} \approx \hat{\sigma}^2 H^{-1}$, or projected onto the null space of active linear equality constraints $\mathcal{N}([A_{\mathrm{sym}}^T, A_{\mathrm{skew}}^T]^T)$.
+
+---
+
+## 📦 Data Availability & Attribution
+
+The experimental Furuta pendulum dataset (`furutadataexp.mat`) was acquired by **J. Moreno-Valenzuela** and **C. Aguilar-Avelar** at the **CICESE Robotics Laboratory** and is provided by the authors as companion material to:
+> Moreno-Valenzuela, J., & Aguilar-Avelar, C. (2018). *Motion Control of Underactuated Mechanical Systems* (Vol. 1). Springer International Publishing, Cham.
+
+It is **not redistributed** with this code repository and is **not covered by its MIT License**. To run the Furuta experimental benchmark from raw data, please download `furutadataexp.mat` from the original authors' companion link, place it in `data/furutadataexp.mat`, and cite:
+- García-Alarcón, O., Puga-Guzmán, S., & Moreno-Valenzuela, J. (2012). On parameter identification of the Furuta pendulum. *Proc. IMechE Part I: Journal of Systems and Control Engineering*.
+- Moreno-Valenzuela, J., & Aguilar-Avelar, C. (2018). *Motion Control of Underactuated Mechanical Systems*. Springer.
 
 ---
 

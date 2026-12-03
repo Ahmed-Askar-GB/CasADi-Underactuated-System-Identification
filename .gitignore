@@ -29,3 +29,6 @@ Desktop.ini
 # Temporary scratch files
 *.tmp
 *.bak
+
+# Third-party experimental dataset (not redistributed; download from original source)
+data/furutadataexp.mat
