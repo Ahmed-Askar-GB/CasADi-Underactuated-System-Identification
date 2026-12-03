@@ -366,7 +366,7 @@ The estimated residual variance $\hat{\sigma}^2$ directly parameterizes state es
 The experimental Furuta pendulum dataset (`furutadataexp.mat`) was acquired by **J. Moreno-Valenzuela** and **C. Aguilar-Avelar** at the **CICESE Robotics Laboratory** and is provided by the authors as companion material to:
 > Moreno-Valenzuela, J., & Aguilar-Avelar, C. (2018). *Motion Control of Underactuated Mechanical Systems* (Vol. 1). Springer International Publishing, Cham.
 
-It is **not redistributed** with this code repository and is **not covered by its MIT License**. To run the Furuta experimental benchmark from raw data, please download `furutadataexp.mat` from the original authors' companion link, place it in `data/furutadataexp.mat`, and cite:
+It is **not redistributed** with this code repository and is **not covered by its MIT License**. To run the Furuta experimental benchmark from raw data, please download `furutadataexp.mat` from the original authors' companion link (<https://www.dropbox.com/s/ahs8c9z9swl1l54/furutadataexp.mat?dl=1>), place it in `data/furutadataexp.mat`, and cite:
 - García-Alarcón, O., Puga-Guzmán, S., & Moreno-Valenzuela, J. (2012). On parameter identification of the Furuta pendulum. *Proc. IMechE Part I: Journal of Systems and Control Engineering*.
 - Moreno-Valenzuela, J., & Aguilar-Avelar, C. (2018). *Motion Control of Underactuated Mechanical Systems*. Springer.
 
