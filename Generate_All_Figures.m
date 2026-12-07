@@ -207,6 +207,50 @@ if ismember(3, figs_to_plot) && has_fur
 
     save_all_formats(f, out_dirs, 'fig3_nullspace_collapse_demonstration', export_pdf, export_png, png_resolution);
     close(f);
+
+    % Split Figure 7a: Full-Record Normalized Parameter Recovery
+    f3a = figure('Visible', 'off', 'Units', 'inches', 'Position', [1, 1, 7.0, 2.7], 'Color', 'w');
+    bb3a = bar(1:9, ratios, 0.82);
+    for bi = 1:length(bb3a), bb3a(bi).FaceColor = cols_a{bi}; bb3a(bi).EdgeColor = 'none'; end
+    yline(1.0, 'k--', 'LineWidth', 1.0);
+    grid on; box on;
+    set(gca, 'XTick', 1:9, 'XTickLabel', ...
+        {'$\pi_1$', '$\pi_2$', '$\pi_3$', '$\pi_4$', '$\pi_5$', '$f_{v1}$', '$f_{v2}$', '$f_{c1}$', '$f_{c2}$'}, ...
+        'TickLabelInterpreter', 'latex');
+    ylabel('Normalized $\hat{\pi}/\hat{\pi}_{\mathrm{full}}$', 'Interpreter', 'latex', 'FontSize', fs_lbl, 'FontWeight', 'bold');
+    ylim([0, 2.85]);
+    title('Full-Record Parameter Recovery Normalized to $\hat{\pi}_{\mathrm{full}}$ ($N = 19{,}800$)', 'Interpreter', 'latex', 'FontSize', fs_tit, 'FontWeight', 'bold');
+    legend(leg_a, 'Location', 'northeast', 'Orientation', 'horizontal', 'FontSize', fs_leg);
+    save_all_formats(f3a, out_dirs, 'fig3a_furuta_normalized_params', export_pdf, export_png, png_resolution);
+    close(f3a);
+
+    % Split Figure 7b: Uncapped Sliding-Window Robustness (two stacked single-axis panels, no dual y-axes)
+    f3b = figure('Visible', 'off', 'Units', 'inches', 'Position', [1, 1, 7.0, 4.4], 'Color', 'w');
+    tiledlayout(f3b, 2, 1, 'TileSpacing', 'compact', 'Padding', 'compact');
+    nexttile;
+    plot(Tw_v, ind_umf, 's--', 'Color', c_umf, 'LineWidth', lw_bold, 'MarkerSize', ms); hold on;
+    plot(Tw_v, ind_box, '^-.', 'Color', c_box, 'LineWidth', lw_main, 'MarkerSize', ms);
+    plot(Tw_v, ind_fbc, 'o-', 'Color', c_fbc, 'LineWidth', lw_bold, 'MarkerSize', ms);
+    ylabel('Indefiniteness ($\det D \le 0$) [\%]', 'Interpreter', 'latex', 'FontSize', fs_lbl, 'FontWeight', 'bold');
+    ylim([-4, 96]); grid on; box on;
+    set(gca, 'XTick', Tw_v, 'XTickLabel', {'0.5 s (M=78)', '1.0 s (M=38)', '2.0 s (M=18)'});
+    xlim([0.35, 2.15]);
+    title('(a) Physical Indefiniteness Rate Across Uncapped Sliding Windows', 'Interpreter', 'latex', 'FontSize', fs_tit, 'FontWeight', 'bold');
+    legend({'UMF-LS', 'Box-LS', 'FBC-LS'}, 'Location', 'northeast', 'Orientation', 'horizontal', 'FontSize', fs_leg);
+
+    nexttile;
+    plot(Tw_v, sim_umf, 'd--', 'Color', c_pcls, 'LineWidth', lw_main, 'MarkerSize', ms); hold on;
+    plot(Tw_v, sim_box, 'v:', 'Color', c_uls, 'LineWidth', lw_main, 'MarkerSize', ms);
+    plot(Tw_v, sim_fbc, '*-', 'Color', c_pciv, 'LineWidth', lw_bold, 'MarkerSize', ms+1);
+    ylabel('Uncond.\ Med.\ Sim RMSE $q_2$ [rad]', 'Interpreter', 'latex', 'FontSize', fs_lbl, 'FontWeight', 'bold');
+    ylim([0, 0.068]); grid on; box on;
+    set(gca, 'XTick', Tw_v, 'XTickLabel', {'0.5 s (M=78)', '1.0 s (M=38)', '2.0 s (M=18)'});
+    xlim([0.35, 2.15]);
+    xlabel('Sliding Window Horizon $T_w$ (50\% Stride, Uncapped)', 'Interpreter', 'latex', 'FontSize', fs_lbl, 'FontWeight', 'bold');
+    title('(b) Unconditional Median Simulation RMSE ($q_2$)', 'Interpreter', 'latex', 'FontSize', fs_tit, 'FontWeight', 'bold');
+    legend({'UMF-LS', 'Box-LS', 'FBC-LS'}, 'Location', 'northeast', 'Orientation', 'horizontal', 'FontSize', fs_leg);
+    save_all_formats(f3b, out_dirs, 'fig3b_furuta_sliding_windows', export_pdf, export_png, png_resolution);
+    close(f3b);
 end
 
 %% 4. FIGURE 4: RIFP Held-Out 10s Forward Simulation Validation
