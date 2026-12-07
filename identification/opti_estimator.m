@@ -99,60 +99,105 @@ function result = opti_estimator(W, tau_vec, q_eval, opts)
     % --- Tracked Physics Inequality Constraints (for active-set reporting) ---
     ineq_exprs = {};
     ineq_names = {};
+    is_minor_mask = [];
 
     if strcmp(opts.system_type, 'dipc')
-        % DIPC Physical Sector Bounds
-        ineq_exprs{end+1} = Theta(1) - 1.0;   ineq_names{end+1} = 'x1(1)>=1.0';
-        ineq_exprs{end+1} = Theta(11) - 0.05; ineq_names{end+1} = 'x2(3)>=0.05';
-        ineq_exprs{end+1} = Theta(22) - 0.01; ineq_names{end+1} = 'x3(4)>=0.01';
-        ineq_exprs{end+1} = -1.0 - Theta(17); ineq_names{end+1} = 'x2(9)<=-1.0';
-        ineq_exprs{end+1} = -0.5 - Theta(18); ineq_names{end+1} = 'x2(10)<=-0.5';
-        ineq_exprs{end+1} = -0.5 - Theta(24); ineq_names{end+1} = 'x3(6)<=-0.5';
+        % DIPC Physical Sector Bounds (magnitude priors vs sign-only ablation)
+        use_sign_only = isfield(opts, 'sign_only_bounds') && opts.sign_only_bounds;
+        if use_sign_only
+            ineq_exprs{end+1} = Theta(1);   ineq_names{end+1} = 'x1(1)>=0';   is_minor_mask(end+1) = false;
+            ineq_exprs{end+1} = Theta(11);  ineq_names{end+1} = 'x2(3)>=0';   is_minor_mask(end+1) = false;
+            ineq_exprs{end+1} = Theta(22);  ineq_names{end+1} = 'x3(4)>=0';   is_minor_mask(end+1) = false;
+            ineq_exprs{end+1} = -Theta(17); ineq_names{end+1} = 'x2(9)<=0';   is_minor_mask(end+1) = false;
+            ineq_exprs{end+1} = -Theta(18); ineq_names{end+1} = 'x2(10)<=0';  is_minor_mask(end+1) = false;
+            ineq_exprs{end+1} = -Theta(24); ineq_names{end+1} = 'x3(6)<=0';   is_minor_mask(end+1) = false;
+        else
+            ineq_exprs{end+1} = Theta(1) - 1.0;   ineq_names{end+1} = 'x1(1)>=1.0';   is_minor_mask(end+1) = false;
+            ineq_exprs{end+1} = Theta(11) - 0.05; ineq_names{end+1} = 'x2(3)>=0.05';  is_minor_mask(end+1) = false;
+            ineq_exprs{end+1} = Theta(22) - 0.01; ineq_names{end+1} = 'x3(4)>=0.01';  is_minor_mask(end+1) = false;
+            ineq_exprs{end+1} = -1.0 - Theta(17); ineq_names{end+1} = 'x2(9)<=-1.0';  is_minor_mask(end+1) = false;
+            ineq_exprs{end+1} = -0.5 - Theta(18); ineq_names{end+1} = 'x2(10)<=-0.5'; is_minor_mask(end+1) = false;
+            ineq_exprs{end+1} = -0.5 - Theta(24); ineq_names{end+1} = 'x3(6)<=-0.5';  is_minor_mask(end+1) = false;
+        end
 
-        if isfield(opts, 'sample_configs') && ~isempty(opts.sample_configs)
-            sc_pts = opts.sample_configs;
-        else
-            sc_pts = [0, 0; pi/4, pi/4; pi/2, 0; -pi/3, pi/6; pi, 0; pi+pi/4, -pi/4];
-        end
         if isfield(opts, 'minor_eps') && length(opts.minor_eps) == 3
-            eps1 = opts.minor_eps(1); eps2 = opts.minor_eps(2); eps3 = opts.minor_eps(3);
+            eps_vec = opts.minor_eps(:)';
         else
-            eps1 = 1.0; eps2 = 0.01; eps3 = 0.001;
+            eps_vec = [1.0, 0.01, 0.001];
         end
-        for sc = 1:size(sc_pts, 1)
-            s2_v = sc_pts(sc, 1); s3_v = sc_pts(sc, 2);
-            D11 = Theta(1);
-            D12 = Theta(2)*cos(s2_v) + Theta(3)*cos(s2_v + s3_v);
-            D13 = Theta(4)*cos(s2_v + s3_v);
-            D22 = Theta(11) + Theta(12)*cos(s3_v);
-            D23 = Theta(13) + Theta(14)*cos(s3_v);
-            D33 = Theta(22);
-            d2_expr = D11*D22 - D12^2;
-            d3_expr = D11*(D22*D33 - D23^2) - D12*(D12*D33 - D13*D23) + D13*(D12*D23 - D13*D22);
-            ineq_exprs{end+1} = D11 - eps1;    ineq_names{end+1} = sprintf('D1_c%d', sc);
-            ineq_exprs{end+1} = d2_expr - eps2; ineq_names{end+1} = sprintf('D2_c%d', sc);
-            ineq_exprs{end+1} = d3_expr - eps3; ineq_names{end+1} = sprintf('D3_c%d', sc);
+
+        if isfield(opts, 'minors_fns') && ~isempty(opts.minors_fns)
+            % Use graph-generated leading principal minor functions from extract_constraints.m
+            [n_cfg, n_min] = size(opts.minors_fns);
+            for sc = 1:n_cfg
+                for m_idx = 1:min(n_min, length(eps_vec))
+                    ineq_exprs{end+1} = opts.minors_fns{sc, m_idx}(Theta) - eps_vec(m_idx);
+                    ineq_names{end+1} = sprintf('D%d_c%d', m_idx, sc);
+                    is_minor_mask(end+1) = true;
+                end
+            end
+        else
+            % Fallback if minors_fns is not provided
+            if isfield(opts, 'sample_configs') && ~isempty(opts.sample_configs)
+                sc_pts = opts.sample_configs;
+            else
+                sc_pts = [0, 0; pi/4, pi/4; pi/2, 0; -pi/3, pi/6; pi, 0; pi+pi/4, -pi/4];
+            end
+            for sc = 1:size(sc_pts, 1)
+                s2_v = sc_pts(sc, 1); s3_v = sc_pts(sc, 2);
+                D11 = Theta(1);
+                D12 = Theta(2)*cos(s2_v) + Theta(3)*cos(s2_v + s3_v);
+                D13 = Theta(4)*cos(s2_v + s3_v);
+                D22 = Theta(11) + Theta(12)*cos(s3_v);
+                D23 = Theta(13) + Theta(14)*cos(s3_v);
+                D33 = Theta(22);
+                d2_expr = D11*D22 - D12^2;
+                d3_expr = D11*(D22*D33 - D23^2) - D12*(D12*D33 - D13*D23) + D13*(D12*D23 - D13*D22);
+                ineq_exprs{end+1} = D11 - eps_vec(1);     ineq_names{end+1} = sprintf('D1_c%d', sc); is_minor_mask(end+1) = true;
+                ineq_exprs{end+1} = d2_expr - eps_vec(2); ineq_names{end+1} = sprintf('D2_c%d', sc); is_minor_mask(end+1) = true;
+                ineq_exprs{end+1} = d3_expr - eps_vec(3); ineq_names{end+1} = sprintf('D3_c%d', sc); is_minor_mask(end+1) = true;
+            end
         end
     else
         % 2-DOF Furuta Pendulum Constraints
         for idx_p = 1:5
             ineq_exprs{end+1} = Theta(idx_p) - opts.epsilon_pd;
             ineq_names{end+1} = sprintf('pi%d>=eps', idx_p);
+            is_minor_mask(end+1) = false;
         end
         for idx_f = 6:min(9, np)
             ineq_exprs{end+1} = Theta(idx_f) - 1e-5;
             ineq_names{end+1} = sprintf('fric%d>=1e-5', idx_f);
+            is_minor_mask(end+1) = false;
         end
         if np > 9
             for idx_af = 10:np
                 ineq_exprs{end+1} = Theta(idx_af);
                 ineq_names{end+1} = sprintf('asym%d>=0', idx_af);
+                is_minor_mask(end+1) = false;
             end
         end
-        % Global infimum Sylvester minor at q2 = 0 (min det D = th1*th4 - th3^2 >= eps)
-        ineq_exprs{end+1} = Theta(1) * Theta(4) - Theta(3)^2 - opts.epsilon_pd;
-        ineq_names{end+1} = 'detD_min>=eps';
+        if isfield(opts, 'sample_configs') && ~isempty(opts.sample_configs)
+            q2_pts = opts.sample_configs(:, end);
+            for sc = 1:length(q2_pts)
+                qv = q2_pts(sc);
+                D11_f = Theta(1) + Theta(2) * sin(qv)^2;
+                detD_f = D11_f * Theta(4) - Theta(3)^2 * cos(qv)^2;
+                ineq_exprs{end+1} = D11_f - opts.epsilon_pd;
+                ineq_names{end+1} = sprintf('D1_c%d', sc);
+                is_minor_mask(end+1) = true;
+                ineq_exprs{end+1} = detD_f - opts.epsilon_pd;
+                ineq_names{end+1} = sprintf('detD_c%d', sc);
+                is_minor_mask(end+1) = true;
+            end
+        else
+            % Global infimum Sylvester minor at q2 = 0 (min det D = th1*th4 - th3^2 >= eps)
+            ineq_exprs{end+1} = Theta(1) * Theta(4) - Theta(3)^2 - opts.epsilon_pd;
+            ineq_names{end+1} = 'detD_min>=eps';
+            is_minor_mask(end+1) = true;
+        end
     end
+    is_minor_mask = logical(is_minor_mask(:));
 
     for ic = 1:length(ineq_exprs)
         opti.subject_to(ineq_exprs{ic} >= 0);
@@ -213,6 +258,8 @@ function result = opti_estimator(W, tau_vec, q_eval, opts)
         result.cost = sol.value(obj);
         result.iterations = sol.stats.iter_count;
         result.n_active_ineq = sum(active_mask);
+        result.n_active_bounds = sum(active_mask & ~is_minor_mask);
+        result.n_active_minors = sum(active_mask & is_minor_mask);
         result.active_names = ineq_names(active_mask);
         result.ineq_slacks = slacks;
     catch ME
@@ -234,6 +281,8 @@ function result = opti_estimator(W, tau_vec, q_eval, opts)
         result.status = 'debug';
         result.error = ME.message;
         result.n_active_ineq = 0;
+        result.n_active_bounds = 0;
+        result.n_active_minors = 0;
         result.active_names = {};
     end
 end

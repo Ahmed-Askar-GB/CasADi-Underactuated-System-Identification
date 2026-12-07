@@ -111,7 +111,12 @@ for i = 1:length(sigs)
             else
                 ad_v = pe.lmi_admiss(i);
             end
-            row_vals{end+1} = sprintf('%.2f & %.2f & %d/50', b_v, sp_v, round(ad_v));
+            if isfield(pe, [mk '_se_bias6'])
+                se_v = pe.([mk '_se_bias6'])(i);
+                row_vals{end+1} = sprintf('%.2f (%.2f) & %.2f & %d/50', b_v, se_v, sp_v, round(ad_v));
+            else
+                row_vals{end+1} = sprintf('%.2f & %.2f & %d/50', b_v, sp_v, round(ad_v));
+            end
         end
     else
         mc_i = dr.mc(i);
@@ -119,7 +124,11 @@ for i = 1:length(sigs)
         for mi = 1:6
             mk = m_keys{mi};
             st = mc_i.(mk);
-            row_vals{end+1} = sprintf('%.2f & %.2f & %d/50', st.bias6, st.spread6, st.admiss);
+            if isfield(st, 'se_bias6')
+                row_vals{end+1} = sprintf('%.2f (%.2f) & %.2f & %d/50', st.bias6, st.se_bias6, st.spread6, st.admiss);
+            else
+                row_vals{end+1} = sprintf('%.2f & %.2f & %d/50', st.bias6, st.spread6, st.admiss);
+            end
         end
         row_vals{end+1} = '--- & --- & ---';
     end
@@ -127,7 +136,7 @@ for i = 1:length(sigs)
 end
 lines_t4 = [lines_t4; {
     '\bottomrule'
-    '\multicolumn{22}{@{}l}{\footnotesize Bias = $\|\bar{\bm{b}}_6 - \bm{b}_6^*\|_2/\|\bm{b}_6^*\|_2 \times 100\%$ and Spread = empirical RMS std / $\|\bm{b}_6^*\|_2 \times 100\%$ on the 6 minimal base parameters ($K_{\mathrm{IV}}=4$ open-loop iterations).}'
+    '\multicolumn{22}{@{}l}{\footnotesize Bias (MC SE) = $\|\bar{\bm{b}}_6 - \bm{b}_6^*\|_2/\|\bm{b}_6^*\|_2 \times 100\%$ and Spread = empirical RMS std / $\|\bm{b}_6^*\|_2 \times 100\%$ on the 6 minimal base parameters ($K_{\mathrm{IV}}=4$ open-loop iterations).}'
     '\end{tabular}}'
     '\end{table}'
 }];
